@@ -1,0 +1,16 @@
+{
+  "threshold_percent": 50,
+  "rewarn_bands": [50, 65, 80],
+  "default_context_window": 1048576,
+  "model_windows": {
+    "gemini-4-neon": 524288,
+    "orchestrator-(neon)": 524288,
+    "gemini-4-carbon": 1048576,
+    "gemini-4-hydrogen": 1048576,
+    "gemini-4-argon": 1048576,
+    "gemini-3": 1048576,
+    "gemini-2.5": 1048576,
+    "claude": 200000,
+    "gpt-oss": 131072
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "reincarnate",
+  "displayName": "Reincarnate",
+  "version": "1.0.0",
+  "description": "Monitors context window usage during coding discussions and guides rewinding to a clean historical turn with a self-contained handoff prompt before implementation.",
+  "author": {
+    "name": "DevriesL",
+    "url": "https://github.com/DevriesL"
+  },
+  "homepage": "https://github.com/DevriesL/reincarnate",
+  "repository": "https://github.com/DevriesL/reincarnate",
+  "suggestedPrompts": [
+    "/reincarnate",
+    "Analyze current context usage and recommend the best turn to rewind to",
+    "Check whether we should rewind and carry a distilled prompt before coding"
+  ]
+}

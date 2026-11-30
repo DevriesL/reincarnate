@@ -1,0 +1,11 @@
+{
+  "reincarnate-context-guard": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 ./scripts/context_guard.py",
+        "timeout": 5
+      }
+    ]
+  }
+}
