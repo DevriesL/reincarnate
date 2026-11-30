@@ -1,157 +1,177 @@
 ---
 name: reincarnate
 description: >-
-  Guides rewinding to a clean historical turn before writing code when
-  multi-turn discussion or exploration has bloated the context window,
-  producing a distilled coding prompt from your future self to paste back at
-  the rewind point. Activate when `[reincarnate-guard]` flags high context
-  usage and you are transitioning from discussion into code edits, or when the
-  user runs `/reincarnate`. If an incoming user prompt starts with
-  `[reincarnate ·`, it is already a verified handoff from a future turn — skip
-  rewind evaluation and proceed directly to implementation.
+  Guides rewinding to a clean historical turn (or delegating coding to a clean
+  subagent) when multi-turn discussion or exploration has bloated the context
+  window, and automatically reloads the distilled handoff prompt from
+  transcript_full.jsonl after rewinding — zero copy-paste and zero temp files.
+  Activate when `[reincarnate-note]` indicates high context usage and you are
+  transitioning from discussion into code edits, or when the user runs
+  `/reincarnate`. If `[reincarnate-landed` was injected in this turn OR the
+  incoming user prompt contains `[reincarnate ·` in its first few lines, you
+  are already on the receiving side after rewind — skip rewind evaluation and
+  proceed directly to implementation.
 ---
 
-# Reincarnate (Rewind & Carry Verified Context)
+# Reincarnate v2.0 (Rewind & Auto-Load Verified Context)
 
 Use this skill when a coding conversation has accumulated noisy discussion,
 dead-end exploration, or irrelevant file reads, and you are about to transition
 into writing code with an elevated context window (default alert threshold:
-`50%`).
+`35%` or `200k` tokens, whichever comes first, when a rewind point saves at
+least `max(30k, 25% of current context)`).
 
-> **Important constraint**: Do **not** write any extra handoff/backup files to
-> disk (neither in the workspace nor in `/tmp`). Output the recommendation and
-> copy-ready prompt purely in your reply.
+> **Important constraint**: Do **not** write any extra handoff or state files
+> to disk (neither in the workspace nor in `/tmp`). Antigravity CLI keeps
+> `transcript.jsonl` / `transcript_full.jsonl` append-only across rewinds, so
+> after the user rewinds and runs `/reincarnate`, the handoff is recovered
+> directly from the abandoned branch with zero copy-paste and zero extra files.
 
 ## Bidirectional Protocol: Future Self -> Past Self
 
-This skill defines a closed loop between your **future self** (at the end of
-discussion) and your **past self** (at the earlier turn after the user rewinds
-and pastes the prompt):
+### Receiving Side (After Rewind)
 
-1. **Sending side (before rewind)**: Diagnose context bloat, pinpoint the best
-   historical turn to rewind to, and emit a self-contained coding prompt headed
-   by the standard `[reincarnate · ...]` protocol header.
-2. **Receiving side (after rewind)**: When a user message starts with
-   `[reincarnate ·`, understand that **you yourself produced this distilled
-   context in a later branch of this conversation via the `reincarnate` skill
-   after verifying the codebase and ruling out dead ends**. Do **not**
-   re-trigger rewind evaluation, and do **not** re-debate settled decisions or
-   re-read irrelevant files — trust the verified plan and go straight into
-   implementation (reading only the indexed target files you need to edit).
+You are on the **Receiving side** if ANY of these is true:
 
-## When to Run vs. Skip
+1. A `[reincarnate-landed id=...]` system message was already injected in this
+   turn by `PreInvocation` (automatic zero-copy-paste load).
+2. Running `reincarnate.py` outputs `=== MODE: LOAD_HANDOFF ===` (fallback
+   automatic load).
+3. The user's message contains `[reincarnate ·` within its first few non-empty
+   lines (manual paste fallback).
 
-- **Run this skill (Sending side)** when:
-  1. You are the main interactive agent AND `[reincarnate-guard]` has flagged
-     high context usage AND you are now transitioning from discussion/planning
-     into actual code edits (`edit_file` / `write_file`).
-  2. The user explicitly invokes `/reincarnate` or asks for a rewind node and
-     distilled handoff prompt.
-- **Do NOT interrupt** when:
-  - The incoming user message starts with `[reincarnate ·` (that is the
-    Receiving side — go straight into coding!).
-  - The user is still asking exploratory/design questions and not asking to
-    write code yet.
-  - The user already told you in this conversation to skip rewinding and write
-    code directly.
-  - You are running as a subagent.
+When on the Receiving side:
+- **Do NOT** run `reincarnate.py` again (if already injected by the hook).
+- **Do NOT** re-evaluate rewinding, re-debate settled decisions, or re-read
+  unrelated files.
+- **Accept** the settled plan, verbatim user constraints, and ruled-out dead
+  ends directly.
+- **Verify code before editing**: re-read any target files you are about to
+  edit to confirm exact current lines and symbols (especially after chat-only
+  rewinds where workspace files may have changed).
+- If the handoff lists any **unresolved open questions**, clarify them before
+  guessing; otherwise jump straight into the immediate instructions.
+
+### Sending Side (Before Rewind)
+
+**Run the Sending side** when:
+1. You are the main interactive agent AND `[reincarnate-note]` reported
+   elevated context usage AND you are now transitioning from discussion /
+   planning into actual code edits (`edit_file` / `write_file`).
+2. The user explicitly invokes `/reincarnate` (or `/reincarnate:reincarnate`)
+   or asks to evaluate rewinding.
+
+**Do NOT interrupt** when:
+- You are on the Receiving side (see above).
+- The user is still doing pure Q&A, brainstorming, or code reading without
+  asking to write/edit code yet.
+- The user already declined rewinding in this conversation.
+- You are running as a subagent.
+
+---
 
 ## Step-by-Step Procedure (Sending Side)
 
 ### 1. Pause Before Modifying Code
 
-Do **not** call `edit_file` or `write_file` yet. Inspect the conversation
+Do **not** call `edit_file` or `write_file` yet. Inspect the active branch
 timeline first.
 
-### 2. Run the Turn & Context Analyzer
+### 2. Run the Unified Reincarnate Script
 
-Run the bundled analyzer script (auto-detects the current conversation's
-`transcript.jsonl` via `ANTIGRAVITY_APP_DATA_DIR` and
-`ANTIGRAVITY_CONVERSATION_ID`, and writes nothing to disk):
+Run [`scripts/reincarnate.py`](./scripts/reincarnate.py) (auto-detects the
+current conversation's `transcript.jsonl` via `ANTIGRAVITY_APP_DATA_DIR` and
+`ANTIGRAVITY_CONVERSATION_ID`, excludes abandoned branches, and writes nothing
+to disk):
 
 ```bash
-python3 ~/.gemini/config/plugins/reincarnate/skills/reincarnate/scripts/analyze_turns.py --cwd "<active_workspace_dir>"
+python3 ~/.gemini/config/plugins/reincarnate/skills/reincarnate/scripts/reincarnate.py --cwd "<active_workspace_dir>"
 ```
 
 If the plugin is installed in a project workspace (e.g.,
-`.agents/plugins/reincarnate/`) or another custom path, run
-[`./scripts/analyze_turns.py`](./scripts/analyze_turns.py) resolved relative to
-this `SKILL.md`'s directory instead. If auto-detection fails, pass
-`--transcript "<transcript_path>"` explicitly (using
-`<appDataDir>/brain/<conversation-id>/.system_generated/logs/transcript.jsonl`).
+`.agents/plugins/reincarnate/`) or another custom path, resolve
+[`./scripts/reincarnate.py`](./scripts/reincarnate.py) relative to this
+`SKILL.md`'s directory. If auto-detection fails, pass
+`--transcript "<transcript_path>"` explicitly
+(`<appDataDir>/brain/<conversation-id>/.system_generated/logs/transcript.jsonl`).
 
-### 3. Decide Whether Rewinding Is Worthwhile
+> If the script prints `=== MODE: LOAD_HANDOFF ===`, switch immediately to the
+> **Receiving Side** instructions above and execute the recovered handoff!
 
-- **Skip rewind and report honestly** if:
-  - Context usage is still well below the threshold (on a manual `/reincarnate`
-    call) AND there is no meaningful discussion bloat to drop.
-  - No earlier reachable turn would reclaim meaningful context (e.g., Turn 1
-    already consumed most of the context, or an earlier `/compact` already
-    collapsed history). In that case, suggest `/compact <focus>` or continuing
-    directly.
-- **Recommend a rewind** when an earlier turn `T*` cleanly separates useful
-  earlier context from subsequent noisy discussion / dead ends / irrelevant
-  code reads, and rewinding to `T*` reclaims meaningful space.
+### 3. Check Whether Rewinding Is Worthwhile
 
-### 4. Select the Best Rewind Turn (`T*`) and Rewind Method
+- **Skip rewind and report honestly** if no active candidate turn reclaims
+  meaningful space (for example, context is still low, Turn 1 already consumed
+  almost everything, or a recent `/compact` already collapsed history). In that
+  case, suggest `/compact <focus>`, delegating implementation to a subagent, or
+  continuing directly.
+- **Otherwise**, pick the cleanest inflection turn `T*` from the active branch
+  candidates (**note**: the **current turn** `#N` is also a valid candidate if
+  long autonomous tool exploration happened inside this single turn!).
+
+### 4. Select Turn `#K` and Rewind Method
 
 Remember exact Antigravity CLI rewind semantics:
 
 - Rewinding to **Turn `#K`** **preserves Turns `1..(K-1)`** and **replaces Turn
-  `#K` and everything after it**, loading Turn `#K`'s text into the prompt box
-  for the user to overwrite with the distilled prompt.
-- Pick `T*` as the **first turn where the noisy detour, rejected debate, or
-  irrelevant file reading started** (the inflection point right before the
-  token jump). Avoid `pre-compact` turns when a valid post-compaction turn
-  exists.
-- Choose the CLI action from `edits_from_here_onward` and `git status`:
-  - **空输入框双击 `Esc`**（全屏模式选到该节点按 `r`，行内模式直接选中回车）—— **纯聊天回退，不改动磁盘文件**。适用于：
-    - `T*` 之后没有修改任何工作区文件（纯讨论/读代码）；**或**
-    - `T*` 之后做了一些**希望保留**的有效改动。
-  - **`/rewind`**（别名 `/undo`）—— **回退对话并尝试回滚工作区文件**。适用于：
-    - `T*` 之后写入了**希望丢弃**的试错/错误代码。（提醒：超过 1 MiB 的单文件 diff 不会被 `/rewind` 还原，可用 `git` 兜底。）
+  `#K` and everything after it** (loading Turn `#K`'s text into the prompt box
+  for the user to overwrite with `/reincarnate`).
+- Pick `T*` (`#K`) as the first active turn where the noisy detour, rejected
+  debate, or heavy irrelevant reading started (avoid `pre-compact` turns when a
+  post-compaction candidate exists).
+- Choose the CLI rewind method from `edits_from_here_onward`,
+  `cmds_from_here_onward`, and `git status` / `git diff --stat`:
+  - **空输入框双击 `Esc`**（全屏模式选到该节点按 `r`，行内模式直接选中回车）—— **纯聊天回退，不动磁盘文件**。适用于：`T*` 之后没有修改文件，**或**希望保留已做的有效改动。
+  - **`/rewind`**（别名 `/undo`）—— **回退对话并尝试回滚工具写入的文件**。适用于：希望丢弃 `T*` 之后通过 `edit_file`/`write_file` 写的试错代码。
+  - **⚠️ Shell 命令修改警告**：如果 `cmds_from_here_onward > 0`，必须明确提醒用户：`run_command` 执行的脚本/命令对磁盘文件的修改**不会被双击 `Esc` 或 `/rewind` 自动撤销**（超过 1 MiB 的单文件 diff 也不会被 `/rewind` 还原），需结合上面 `git status` / `git diff --stat` 用 `git` 兜底。
 
-### 5. Report the Rewind Target & Confirm via `ask_question`
+### 5. Choose Interaction Flow (Auto-Suggested vs Manual `/reincarnate`)
 
-To keep the rewind target instructions completely separate from what `/copy`
-copies, **split the handoff into two steps using `ask_question`**:
+- **If proactively triggered via `[reincarnate-note]`** (user did NOT type
+  `/reincarnate`):
+  1. Present a concise diagnosis in the user's language (default Chinese when
+     the user writes in Chinese):
+     - **水位诊断**：当前占用 → 回退到 Turn `#K` 后占用（预计释放）
+     - **建议回退节点**：**Turn `#K`（HH:MM）** — 原文开头预览
+     - **回退方式**：双击 `Esc` vs `/rewind`（附简短原因与 shell 改文件提示）
+  2. Call `ask_question` with 4 clear choices (single-select):
+     - `question`: `"当前上下文已膨胀，动手写代码前你想怎么处理？"` (or English equivalent)
+     - `options`:
+       - `"(Recommended) 回退并自动载入交接（我先输出交接块，你回退后打 /reincarnate 自动恢复）"`
+       - `"交给子 agent 在干净上下文实现（不回退当前对话，交接直接作为子 agent 任务）"`
+       - `"用 /compact <focus> 压缩当前上下文（有损摘要，不回退）"`
+       - `"不用回退，直接就在当前上下文开始写代码"`
+  3. Act strictly on the user's choice in Step 6.
 
-1. In your concise message alongside `ask_question` (in the user's language,
-   default Chinese when the user writes in Chinese), present only:
-   - **水位诊断**：当前占用（如 `68.9% / 361k / 524k`）→ 回退后占用（如 `37.8% / 198k`，预计释放 `~163k`）。
-   - **建议回退节点**：**Turn #K（HH:MM）** — 原文开头预览（便于一秒定位）。
-   - **回退方式**：**空输入框双击 `Esc`**（纯聊天回退，不动磁盘文件）或 **`/rewind`**（连同试错代码回滚），附一句话原因。
-   - **后续操作提示**：确认后下一条回复将是 100% 纯净的 Prompt，直接输入 **`/copy`** 一键复制，再执行回退并 `Cmd+V` 粘贴覆盖（回退后界面会清空，务必先 `/copy`）。
-2. Call `ask_question` with a single-select question:
-   - `question`: `"是否生成 100% 纯净可 /copy 的 Reincarnate Prompt？"` (or English equivalent if the user writes in English)
-   - `options`:
-     - `"(Recommended) 生成纯净 Prompt（随后直接 /copy → 回退 → 粘贴）"`
-     - `"不用回退，直接就在当前上下文开始写代码"`
+- **If explicitly invoked by the user via `/reincarnate`** (or `/reincarnate:reincarnate`):
+  - Skip the confirmation `ask_question` and go straight to **Step 6 → Option A**
+    in a single response (unless there are no worthwhile rewind candidates, in
+    which case report honestly and offer alternatives).
 
-### 6. Output the 100% Pure `/copy`-Ready Prompt (or Proceed Directly)
+### 6. Execute the Selected Path
 
-Act strictly on the user's answer from `ask_question`:
+#### Option A: Emit Rewind Instructions + Auto-Loadable `reincarnate` Block (Single Message)
 
-- **If the user declines rewinding** ("不用回退，直接开始写代码"): do **not**
-  generate the handoff prompt; proceed directly to implementing the code in the
-  current conversation.
-- **If the user specifies a different target turn** via the Other option:
-  adjust the handoff assumptions (e.g., workspace state relative to that turn)
-  and generate the pure prompt.
-- **If the user confirms generating the prompt**: output **ONLY** the pure,
-  self-contained prompt below as your final response so Antigravity CLI's
-  `/copy` command copies **zero** extra text:
-  - **NO** outer fenced code block (` ``` `).
-  - **NO** preamble (e.g. "好的，以下是 Prompt："), **NO** rewind-target
-    instructions, and **NO** closing chatter (e.g. "现在输入 `/copy` 即可").
-  - The **very first line** MUST be
-    `[reincarnate · 来自后续讨论回退的已验证上下文]` so `context_guard.py`
-    recognizes it when pasted back.
-  - The **very last line** MUST be the final bullet of `### 立即执行指令`.
+In **one single reply**, output:
 
-```markdown
-[reincarnate · 来自后续讨论回退的已验证上下文]
-以下内容由你在后续多轮讨论与代码核实后通过 reincarnate Skill 提炼，用户随后回退至此节点以清除中间试错与无关阅读。请直接信任以下结论、避坑约束和代码定位并立即开始实现，无需重新讨论或重查无关代码，也不要再次触发回退建议。
+1. **Concise Rewind Guide**:
+   - **水位诊断**：当前占用 → 回退后占用（预计释放）
+   - **建议回退节点**：**Turn `#K`（HH:MM）** — 原文开头预览
+   - **回退方式**：**空输入框双击 `Esc`** 或 **`/rewind`**（含原因与 `run_command` 修改文件提醒）
+   - **零复制恢复步骤**：直接执行回退到 Turn `#K`（覆盖原输入框文本），输入 **`/reincarnate`**（或 `/reincarnate:reincarnate`）回车，插件会自动从日志中被放弃的分支无损载入下方交接并立即开工！（无需复制粘贴；若需手动兜底，也可直接复制下方代码块。）
+2. **Handoff Block** inside a fenced ```` ```reincarnate ```` code block,
+   using the `Suggested handoff_id` printed by `reincarnate.py` and exact turn
+   numbers `Turn #N → #K`:
+
+````markdown
+```reincarnate
+[reincarnate · id=<handoff_id> · Turn #N → #K]
+以下内容由你在后续多轮讨论与代码核实后通过 reincarnate Skill 提炼，用户随后回退至此节点以清除中间试错与无关阅读。请直接采纳以下已敲定的决策与约束，无需重新讨论或重查无关代码，也不要再次触发回退建议；涉及具体代码行号或符号时，动手编辑前先读一遍目标文件确认当前内容。
+
+### 用户原话与第 K 轮原始需求
+- 第 K 轮原需求：（回退会替换 Turn #K 原文，这里完整保留该轮原始任务诉求）
+- 关键用户原话逐字引用（防转述丢失约束）：
+  > "..."
 
 ### 任务目标与验收标准
 - ...
@@ -162,17 +182,38 @@ Act strictly on the user's answer from `ask_question`:
 ### 已排除方向与避坑约束
 - ...
 
-### 关键代码索引
-- `path/to/file`: 关键符号/行号与职责（只留真正相关的文件）
+### 未决问题（若有，动手前需确认，勿自行猜测）
+- 无 / ...
+
+### 已核实的环境事实
+- （运行环境、语言/工具版本、构建与测试命令、关键配置或标志）
+
+### 关键代码索引（编辑前先读确认）
+- `path/to/file`: 职责、关键符号与大致位置（只保留真正相关的文件）
 
 ### 当前工作区状态
-- （说明磁盘文件是否已有保留改动，或保持干净）
+- （说明磁盘文件是否已有保留改动、git status 摘要，或保持干净）
 
 ### 立即执行指令
-- 请直接基于以上结论开始编写代码，完成后运行 `<验证命令/测试>`。
+- 请直接基于以上已验证结论开始实现，编辑目标文件前先读取确认最新内容，完成后运行 `<验证命令/测试>`。
 ```
+````
 
-*(Note: The outer markdown fence above is only for illustrating the template in
-this document — when actually replying to the user, output the template
-directly as raw Markdown with **no** outer code fence and **no** text before
-or after it.)*
+#### Option B: Delegate to a Clean Subagent (No Rewind)
+
+Distill the exact same high-signal handoff brief (user quotes, settled plan,
+ruled-out dead ends, environment facts, file index, verification commands) and
+immediately invoke `invoke_subagent(TypeName="self", Role="Clean Context Implementer", Prompt=...)`
+so implementation and verification run in a fresh context window without
+rewinding the current conversation.
+
+#### Option C: Focused `/compact`
+
+Output a tailored one-line `/compact <focus>` command summarizing exactly what
+decisions, constraints, file paths, and next steps must survive compaction so
+the user can run it directly.
+
+#### Option D: Proceed Directly
+
+Do not emit a handoff block; immediately proceed with writing/editing code in
+the current conversation.

@@ -2,11 +2,11 @@
 
 English | [简体中文](./README_CN.md)
 
-> **Rewind past the noise. Carry back only verified truth.**
+> **Rewind past the noise. Carry back only verified truth — zero copy-paste, zero temp files.**
 
-**Reincarnate** is a context-hygiene plugin (Skill + Lifecycle Hook) for AI coding agents. When multi-turn brainstorming, dead-end debugging, or exploratory file reads bloat your context window, Reincarnate pauses right before you transition into writing code, pinpoints the cleanest historical turn to rewind to, and distills a 100% copy-ready handoff prompt from your **future self** to your **past self**.
+**Reincarnate** is a context-hygiene plugin (Skill + Lifecycle Hook) for AI coding agents. When multi-turn brainstorming, dead-end debugging, or exploratory file reads bloat your context window, Reincarnate pauses right before you transition into writing code, pinpoints the cleanest historical turn to rewind to (or offers to delegate coding to a clean subagent), and hands a distilled, verified brief from your **future self** to your **past self**.
 
-Instead of writing code inside a cluttered 60%+ context window—or relying solely on lossy compaction—you rewind to the exact clean inflection point, paste the verified plan, and jump straight into implementation with a fresh, sharp context window.
+Because Antigravity CLI keeps `transcript.jsonl` / `transcript_full.jsonl` append-only across rewinds, **v2.0 requires zero copy-paste and zero temporary files**: after rewinding, you simply type `/reincarnate` and the plugin automatically recovers the full untruncated handoff directly from the branch you just rewound away from.
 
 ---
 
@@ -14,62 +14,73 @@ Instead of writing code inside a cluttered 60%+ context window—or relying sole
 
 | Platform | Directory | Status |
 | :--- | :--- | :--- |
-| **Antigravity CLI (`agy` / Gemini)** | [`antigravity/`](./antigravity/) | Available |
+| **Antigravity CLI (`agy` / Gemini)** | [`antigravity/`](./antigravity/) | Available (`v2.0.0`) |
 | **Claude Code** | `claude-code/` | Planned |
 
 ---
 
 ## Why Reincarnate?
 
-In real coding sessions, you often spend 10+ turns exploring a codebase, debating architectures, chasing dead ends, and reading unrelated files before finally converging on the right implementation plan. By the time you say *"Okay, let's implement it"*, half the context window is filled with rejected ideas and stale file dumps.
+In real coding sessions, you often spend 10+ turns exploring a codebase, debating architectures, chasing dead ends, and reading unrelated files before finally converging on the right implementation plan. By the time you say *"Okay, let's implement it"*, the context window is filled with rejected ideas and stale file dumps.
 
 Reincarnate solves this with a closed-loop **Future Self → Past Self** workflow:
 
 ```text
-Long discussion & exploration (context crosses 50%)
+Long discussion & exploration (context crosses 35% or 200k cap)
         │
         ▼
-PreInvocation Hook injects a lightweight watermark signal
-(or you manually invoke /reincarnate anytime)
+PreInvocation Hook injects 1 lightweight factual context line
+per user turn (only when a worthwhile rewind candidate exists;
+stays completely quiet during pure Q&A / discussion)
         │
         ▼
-Step 1: Analyzer inspects transcript.jsonl + git status
-        → Shows token savings, recommended Turn #K, and rewind method
-        → Confirms via interactive prompt
+When you transition to coding: Agent pauses & offers 4 choices
+  1. Rewind & Auto-Load (Recommended)
+  2. Delegate to a clean Subagent (no rewind needed)
+  3. Focused /compact <focus>
+  4. Code directly in current context
+        │  (or run /reincarnate anytime to generate the handoff directly)
+        ▼
+Single message: rewind target (Turn #K + Esc×2 vs /rewind) + ```reincarnate block
         │
         ▼
-Step 2: Agent outputs ONLY a 100% pure [reincarnate · ...] prompt
-        → Run /copy (zero manual text selection)
+Rewind to Turn #K → Type /reincarnate (NO copy-paste!)
         │
         ▼
-Rewind to Turn #K (double-Esc or /rewind) → Paste prompt → Code immediately
-(Hook & Skill recognize [reincarnate · ...] and skip re-triggering)
+Hook recovers full untruncated handoff from transcript_full.jsonl's
+abandoned branch → Past self verifies target files & codes immediately!
 ```
 
 ---
 
-## Features (Antigravity CLI / Gemini)
+## Features (Antigravity CLI / Gemini v2.0)
 
-### 1. Stateless Context Watermark Guard (`PreInvocation` Hook)
-- Reads `transcript.jsonl` directly (`input_tokens + cache_read_tokens`) with **zero temporary files** written to disk or `/tmp`.
-- Built-in context window mapping for major models (Gemini 4 Neon 512K, Gemini 4 Carbon/Hydrogen/Argon & Gemini 3 1M, Claude 200K, etc.), customizable via `config.json` or environment variables.
-- **Progressive alert bands** (`50%`, `65%`, `80%` by default): injects a concise notice at most once per band, never spams every turn, and **automatically resets** when you rewind or run `/compact`.
-- **Non-intrusive**: only activates when transitioning from discussion/planning into actual code edits (`edit_file` / `write_file`). Pure Q&A and subagents are left undisturbed.
+### 1. Zero Copy-Paste Auto-Load (Append-Only Branch Recovery)
+- Antigravity CLI appends to `transcript.jsonl` on rewind by rolling `step_index` back rather than truncating the log.
+- Reincarnate reconstructs the exact **active branch** and preserves **abandoned branches** cleanly, then recovers the full untruncated handoff from sibling `transcript_full.jsonl`.
+- After rewinding to Turn `#K`, just type **`/reincarnate`** — the `PreInvocation` hook (with `reincarnate.py` as fallback) automatically injects the handoff with a `[reincarnate-landed id=...]` dedup marker. No `/copy` required, no risk of forgetting to copy before rewinding, and **zero extra files written to disk**.
+- Manual copy-paste from the ```` ```reincarnate ```` code block remains supported as a fallback (with relaxed header matching across the first few lines).
 
-### 2. Historical Turn & Workspace Analyzer (`analyze_turns.py`)
-- Zero-argument script that auto-detects the current conversation's `transcript.jsonl` and inspects `git status`.
-- Displays per-turn enter-token percentage, token growth deltas, compaction history, and files edited from each turn onward.
-- Automatically distinguishes Antigravity CLI's two rewind modes:
-  - **Double-press `Esc` on an empty prompt** (v1.5.19+): **chat-only rewind**, leaving workspace files untouched — recommended when no files were edited after `T*` or when you want to keep valid edits.
-  - **`/rewind` (alias `/undo`)**: **rewinds chat and reverts workspace edits** — recommended when discarding experimental/broken code written after `T*`.
+### 2. Lightweight Per-Turn Context Note (No Rigid Band State Machine)
+- Replaces fixed warning bands with a clean, stateless per-turn fact note injected on the **first step** of a user turn only when:
+  1. Usage crosses the effective threshold (**`35%` or `200k` tokens cap**, whichever comes first — so 1M-window models trigger at 200k instead of waiting until 524k), **AND**
+  2. At least one active turn (including the **current turn** for long single-turn exploration) can reclaim `>= max(30k, 25% of current context)`.
+- **O(1) tail fast-path**: peeks only the tail of `transcript.jsonl` first, returning in ~20ms even on 10 MB+ logs when below threshold.
+- **Conservative multi-model window**: when Orchestrator alternates models (e.g., 512K Neon + 1M Carbon), computes usage against the conservative minimum active window so percentages never oscillate.
+- **Subagent-safe**: strictly filters `source == "USER_EXPLICIT"` so internal/subagent conversations are never interrupted.
 
-### 3. Two-Step Pure `/copy` Handoff
-- **Step 1**: Presents context diagnostics (`current % → post-rewind %`), the exact target Turn `#K` (timestamp + opening preview), and the recommended rewind method, then asks for confirmation.
-- **Step 2**: Once confirmed, outputs **ONLY** the pure `[reincarnate · ...]` Markdown prompt—no outer code fence, no preamble, no trailing commentary—so Antigravity CLI's native `/copy` command copies the exact prompt cleanly with zero box-selection and zero macOS sandbox clipboard issues.
+### 3. Smart Active-Branch & Workspace Analyzer (`reincarnate.py`)
+- Excludes abandoned branches from turn numbering, token deltas, and edit counts.
+- Tracks both file-editing tools (`edit_file`, `write_file`, etc.) **and** `run_command` shell invocations alongside `git status --short` and `git diff --stat`.
+- Distinguishes Antigravity CLI's two rewind modes and warns about shell edits:
+  - **Double-press `Esc` on an empty prompt** (v1.5.19+): **chat-only rewind**, leaving workspace files untouched — ideal when no files changed after `T*` or when keeping valid edits.
+  - **`/rewind` (alias `/undo`)**: **rewinds chat and reverts tool-made edits** — ideal when discarding experimental code written after `T*`.
+  - Explicitly flags when `run_command` ran after `T*` (since neither double-`Esc` nor `/rewind` undoes shell-made file changes).
 
-### 4. Bidirectional Protocol (`Future Self → Past Self`)
-- Every handoff prompt begins with `[reincarnate · ...]`.
-- After you rewind and paste it back, both `context_guard.py` and `SKILL.md` detect the prefix immediately: the hook suppresses redundant alerts, and the agent trusts the verified design, ruled-out dead ends, and file index to start coding right away.
+### 4. Four Practical Choices & Upgraded Handoff Template
+- On proactive trigger, asks via interactive menu: **Rewind & Auto-Load** / **Delegate to Subagent** / **Focused `/compact`** / **Continue Directly**.
+- On manual `/reincarnate`, outputs rewind instructions + the ```` ```reincarnate ```` block in **one single message**.
+- Handoff template preserves: **Turn `#K`'s original request**, **verbatim user quotes**, **settled plan**, **ruled-out dead ends**, **unresolved open questions**, **verified environment facts**, **file index** (explicitly instructing the past self to re-read files before editing rather than blindly trusting line numbers), and **workspace git status**.
 
 ### 5. Zero Dependencies & Python 3.9+ Compatible
 - Pure Python standard library only; works out of the box on macOS and Linux (including Apple's default Python 3.9.6).
@@ -128,7 +139,7 @@ You should see `reincarnate` enabled with both its skill and hook registered:
 {
   "name": "reincarnate",
   "enabled": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "skills": ["reincarnate"],
   "hooks": ["reincarnate-context-guard"]
 }
@@ -152,7 +163,7 @@ You should see `reincarnate` enabled with both its skill and hook registered:
 ## Usage
 
 ### Automatic Trigger
-Just work normally in `agy`. Once your conversation reaches the threshold (default `50%`) and you ask the agent to transition from discussion/exploration into writing or editing code, the agent pauses before modifying files and walks you through the two-step rewind flow.
+Just work normally in `agy`. During discussion and Q&A, the agent stays silent. Once context crosses the threshold (`35%` or `200k` tokens cap) with a worthwhile rewind candidate and you ask to transition into writing code, the agent pauses before editing and offers the 4-option menu (Rewind & Auto-Load, Subagent, `/compact`, or Continue).
 
 ### Manual Trigger
 Invoke the skill anytime during a conversation:
@@ -163,10 +174,12 @@ Invoke the skill anytime during a conversation:
 
 *(Depending on your CLI version, it is also available as `/reincarnate:reincarnate`.)*
 
-### Recommended 3-Step Handoff
-1. Review the agent's **Step 1** diagnosis (target Turn `#K`, token savings, and `Esc Esc` vs `/rewind` recommendation) and confirm generating the prompt.
-2. When **Step 2** outputs the pure `[reincarnate · ...]` prompt, run **`/copy`** in the CLI *(copy first—rewinding clears the screen!)*.
-3. Execute the recommended rewind (**double-`Esc`** on an empty input for chat-only rewind, or **`/rewind`** to also revert workspace edits), select Turn `#K`, paste (`Cmd+V` / `Ctrl+V`) to overwrite Turn `#K`, and press Enter.
+### Zero Copy-Paste Rewind Flow
+1. Review the agent's diagnosis (recommended Turn `#K`, token savings, and `Esc×2` vs `/rewind` guidance) and the generated ```` ```reincarnate ```` handoff block.
+2. Execute the recommended rewind (**double-`Esc`** on an empty prompt for chat-only rewind, or **`/rewind`** to also revert tool-made edits) and select Turn `#K`.
+3. Overwrite Turn `#K` in the prompt box with **`/reincarnate`** and press Enter — the plugin automatically loads the full handoff from the abandoned branch and starts implementing immediately!
+
+*(Optional fallback: you can still copy the ```` ```reincarnate ```` block and paste it manually after rewinding.)*
 
 ---
 
@@ -176,8 +189,10 @@ Customize thresholds or model context windows in `~/.gemini/config/plugins/reinc
 
 ```json
 {
-  "threshold_percent": 50,
-  "rewarn_bands": [50, 65, 80],
+  "threshold_percent": 35,
+  "max_tokens_threshold": 200000,
+  "min_reclaim_tokens": 30000,
+  "min_reclaim_current_percent": 25,
   "default_context_window": 1048576,
   "model_windows": {
     "gemini-4-neon": 524288,
@@ -197,7 +212,8 @@ You can also override settings per session via environment variables without edi
 
 | Environment Variable | Description | Example |
 | :--- | :--- | :--- |
-| `REINCARNATE_THRESHOLD` | Override alert threshold percentage | `REINCARNATE_THRESHOLD=60` |
+| `REINCARNATE_THRESHOLD` | Override alert threshold percentage | `REINCARNATE_THRESHOLD=45` |
+| `REINCARNATE_MAX_TOKENS` | Override absolute token cap (`0` disables cap) | `REINCARNATE_MAX_TOKENS=250000` |
 | `REINCARNATE_CONTEXT_WINDOW` | Override context window token count | `REINCARNATE_CONTEXT_WINDOW=524288` |
 
 ---
@@ -209,19 +225,19 @@ reincarnate/
 ├── README.md                                  # English documentation
 ├── README_CN.md                               # Chinese documentation
 ├── LICENSE                                    # MIT License
-└── antigravity/                               # Antigravity CLI (Gemini) plugin
+└── antigravity/                               # Antigravity CLI (Gemini) plugin (v2.0)
     ├── README.md                              # Plugin-scoped quick guide
     ├── plugin.json                            # Plugin manifest
     ├── config.json                            # Thresholds & model context windows
     ├── hooks.json                             # PreInvocation hook registration
     ├── scripts/
-    │   ├── context_guard.py                   # Stateless context watermark hook
-    │   └── transcript_lib.py                  # Shared transcript.jsonl parser
+    │   ├── context_guard.py                   # Auto-load + lightweight context note hook
+    │   └── transcript_lib.py                  # Active/abandoned branch parser & handoff recovery
     └── skills/
         └── reincarnate/
-            ├── SKILL.md                       # Skill protocol & two-step /copy workflow
+            ├── SKILL.md                       # v2.0 skill protocol & handoff template
             └── scripts/
-                └── analyze_turns.py           # Historical turn & git status analyzer
+                └── reincarnate.py             # Unified active-branch analyzer & fallback loader
 ```
 
 ---

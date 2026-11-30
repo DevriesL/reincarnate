@@ -1,6 +1,8 @@
 {
-  "threshold_percent": 50,
-  "rewarn_bands": [50, 65, 80],
+  "threshold_percent": 35,
+  "max_tokens_threshold": 200000,
+  "min_reclaim_tokens": 30000,
+  "min_reclaim_current_percent": 25,
   "default_context_window": 1048576,
   "model_windows": {
     "gemini-4-neon": 524288,

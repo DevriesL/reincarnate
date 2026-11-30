@@ -1,8 +1,8 @@
 {
   "name": "reincarnate",
   "displayName": "Reincarnate",
-  "version": "1.0.0",
-  "description": "Monitors context window usage during coding discussions and guides rewinding to a clean historical turn with a self-contained handoff prompt before implementation.",
+  "version": "2.0.0",
+  "description": "Monitors context window usage during coding discussions, recommends the cleanest historical rewind turn, and automatically reloads your distilled handoff prompt after rewinding.",
   "author": {
     "name": "DevriesL",
     "url": "https://github.com/DevriesL"
@@ -12,6 +12,6 @@
   "suggestedPrompts": [
     "/reincarnate",
     "Analyze current context usage and recommend the best turn to rewind to",
-    "Check whether we should rewind and carry a distilled prompt before coding"
+    "Check whether we should rewind or delegate coding to a subagent"
   ]
 }
